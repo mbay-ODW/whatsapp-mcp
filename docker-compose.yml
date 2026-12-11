@@ -39,6 +39,15 @@ services:
       - RELAY_INTERN_TOKEN=${RELAY_INTERN_TOKEN:-}
       - RELAY_PUBLIC_HOST=${RELAY_PUBLIC_HOST:-relay.bay-ram.de}
       - WHATSAPP_MEDIA_MAX_MB=${WHATSAPP_MEDIA_MAX_MB:-100}
+      # Whisper: transcribe_audio und das Feld "transcript" bei Sprachnachrichten.
+      # Der Container muss den whisper-service erreichen (gemeinsames Docker-Netz,
+      # z. B. das Netz, in dem whisper-service hängt, zusätzlich unter networks
+      # eintragen). Token besser als Secret: WHISPER_BEARER_FILE=/run/secrets/…
+      # WHISPER_AUTO=true transkribiert neue Sprachnachrichten im Hintergrund.
+      - WHISPER_URL=${WHISPER_URL:-http://whisper-service:5000}
+      - WHISPER_BEARER=${WHISPER_BEARER:-}
+      - WHISPER_AUTO=${WHISPER_AUTO:-false}
+      - WHISPER_AUTO_MAX_AGE_HOURS=${WHISPER_AUTO_MAX_AGE_HOURS:-72}
     # Gleiches Volume am gleichen Pfad wie die Bridge: Pfade aus download_media
     # sind hier lesbar, und von send_file(media_url=...) abgeholte Dateien
     # (/app/store/relay-tmp/…) kann die Bridge lesen. Nicht ändern.

@@ -15,9 +15,10 @@ from whatsapp import (
     send_file as whatsapp_send_file,
     send_file_from_url as whatsapp_send_file_from_url,
     send_audio_message as whatsapp_audio_voice_message,
-    download_media as whatsapp_download_media
+    download_media_detail as whatsapp_download_media_detail
 )
 import relay
+import transcribe
 
 # Initialize MCP server
 class KlartextServer(MCPServer):
@@ -70,6 +71,9 @@ def list_messages(
         include_context: Whether to include messages before and after matches (default True)
         context_before: Number of messages to include before each match (default 1)
         context_after: Number of messages to include after each match (default 1)
+
+    Voice messages (media_type "audio") carry a "transcript" field: the Whisper transcript,
+    or null if there is none yet. Use transcribe_audio to create one.
     """
     messages = whatsapp_list_messages(
         after=after,
@@ -273,12 +277,12 @@ def download_media(message_id: str, chat_jid: str, as_link: bool = True) -> Dict
         A dictionary containing success status, a status message, the file path (inside the
         containers) and, with as_link, download_url, expires_in_seconds, mime_type and size
     """
-    file_path = whatsapp_download_media(message_id, chat_jid)
+    file_path, error = whatsapp_download_media_detail(message_id, chat_jid)
 
     if not file_path:
         return {
             "success": False,
-            "message": "Failed to download media"
+            "message": f"Failed to download media: {error}" if error else "Failed to download media"
         }
 
     result: Dict[str, Any] = {
@@ -310,6 +314,34 @@ def download_media(message_id: str, chat_jid: str, as_link: bool = True) -> Dict
         "hinweis": relay.WEITERGABE_HINWEIS,
     })
     return result
+
+@mcp.tool()
+def transcribe_audio(
+    message_id: str,
+    chat_jid: str,
+    initial_prompt: Optional[str] = None,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """Transcribe a WhatsApp voice message (media_type "audio") with the self-hosted Whisper service.
+
+    The transcript is stored, so later calls and list_messages/get_message_context
+    (field "transcript") return it without transcribing again.
+
+    Args:
+        message_id: The ID of the voice message
+        chat_jid: The JID of the chat containing the message
+        initial_prompt: Optional vocabulary hint for Whisper (names, technical terms)
+        force: Transcribe again even if a transcript is already stored (default False)
+
+    Returns:
+        status "done" with transcript, language and duration; "pending" if Whisper is still
+        working (call again in a minute with the same arguments); or "error" with a reason
+    """
+    return transcribe.transcribe_message(
+        message_id, chat_jid, whatsapp_download_media_detail,
+        initial_prompt=initial_prompt, force=force,
+    )
+
 
 def _run_sse() -> None:
     import logging
@@ -686,6 +718,8 @@ def _run_sse() -> None:
 
 if __name__ == "__main__":
     import os
+    # Neue Sprachnachrichten im Hintergrund transkribieren (nur mit WHISPER_AUTO=true).
+    transcribe.start_auto_worker(whatsapp_download_media_detail)
     if os.getenv("MCP_TRANSPORT", "stdio") == "sse":
         _run_sse()
     else:

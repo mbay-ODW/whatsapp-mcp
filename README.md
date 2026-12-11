@@ -140,6 +140,7 @@ Claude can access the following tools to interact with WhatsApp:
 - **send_file**: Send a file (image, video, raw audio, document) to a specified recipient – from a path (`media_path`) or a URL such as a file-relay link (`media_url`)
 - **send_audio_message**: Send an audio file as a WhatsApp voice message (requires the file to be an .ogg opus file or ffmpeg must be installed)
 - **download_media**: Download media from a WhatsApp message; returns the local file path and (with a relay token) a short-lived `download_url`
+- **transcribe_audio**: Transcribe a voice message with the self-hosted whisper-service; the transcript is stored and shown as `transcript` on audio messages
 
 ### Media Handling Features
 
@@ -197,7 +198,49 @@ MCP-Container und Bridge teilen sich das Volume `whatsapp-store`, beide unter
 geladen (Entrypoint von `Dockerfile.mcp`). Der MCP-Container muss im selben
 Docker-Netz wie `file-relay` hängen.
 
-Tests: `cd whatsapp-mcp-server && uv run --group dev pytest -q`
+#### Sprachnachrichten transkribieren (Whisper)
+
+Sprachnachrichten (`media_type: "audio"`) bekommen in `list_messages`,
+`get_message_context` und `get_last_interaction` ein Feld `transcript`: der Text
+aus dem whisper-service oder `null`, solange es keinen gibt.
+
+- **`transcribe_audio(message_id, chat_jid, initial_prompt=None, force=False)`** lädt
+  die Sprachnachricht über die Bridge, reicht sie bei `POST {WHISPER_URL}/api/transcribe`
+  ein und wartet auf `GET /api/jobs/<id>`. Ergebnis `status`: `done` (mit
+  `transcript`, `language`, `duration`), `pending` (Whisper rechnet noch, später mit
+  denselben Argumenten erneut aufrufen; es wird nichts doppelt eingereicht) oder
+  `error` (mit Grund, z. B. Download-Fehler der Bridge).
+- Mit **`WHISPER_AUTO=true`** transkribiert ein Hintergrund-Thread neue
+  Sprachnachrichten selbst. Abrufe wie der Memory-Sync sehen den Inhalt dann direkt
+  in `list_messages`, ohne Extra-Aufruf. Pro Nachricht höchstens
+  `WHISPER_AUTO_MAX_ATTEMPTS` Versuche.
+- Transkripte liegen in `transcripts.db` neben `messages.db` (eigene Datei, die
+  Datenbank der Bridge bleibt unverändert).
+
+| Variable | Standard | Zweck |
+|---|---|---|
+| `WHISPER_URL` | `http://whisper-service:5000` | whisper-service im gemeinsamen Docker-Netz |
+| `WHISPER_BEARER` (oder `WHISPER_BEARER_FILE`) | – | API-Token des whisper-service (Seite `/tokens`); ohne Token keine Transkription |
+| `WHISPER_MODEL` | Server-Standard | z. B. `large-v3`, `medium` |
+| `WHISPER_INITIAL_PROMPT` | – | Fachvokabular für alle Aufträge |
+| `WHISPER_TIMEOUT` | `240` | Sekunden, die `transcribe_audio` höchstens wartet |
+| `WHISPER_AUTO` | `false` | neue Sprachnachrichten automatisch transkribieren |
+| `WHISPER_AUTO_INTERVAL` | `60` | Sekunden zwischen zwei Durchläufen |
+| `WHISPER_AUTO_MAX_AGE_HOURS` | `72` | nur Nachrichten aus diesem Zeitraum |
+| `WHISPER_AUTO_MAX_ATTEMPTS` | `3` | Versuche je Nachricht |
+
+Der MCP-Container muss im selben Docker-Netz wie `whisper-service` hängen.
+
+#### Medien-Download (Bridge)
+
+Die Bridge speichert zu jedem Medium den `direct_path`, den WhatsApp mitschickt,
+und lädt darüber herunter. Für ältere Nachrichten ohne gespeicherten Pfad wird er
+aus der URL abgeleitet, **mit** Query-String (`oh`/`oe`-Signatur): ohne ihn
+antwortet das WhatsApp-CDN mit 403. Medien, die WhatsApp nicht mehr vorhält
+(nach einigen Wochen), lassen sich weiterhin nicht laden. Fehlertexte der Bridge
+gibt `download_media` jetzt im Feld `message` weiter.
+
+Tests: `cd whatsapp-mcp-server && uv run --group dev pytest -q`, Bridge: `cd whatsapp-bridge && go test ./...`
 
 ## Technical Details
 

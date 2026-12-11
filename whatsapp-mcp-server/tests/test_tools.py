@@ -12,7 +12,7 @@ from test_relay import fake_relay, TOKEN  # noqa: F401  (Fixture)
 def test_download_media_mit_link(fake_relay, tmp_path, monkeypatch):  # noqa: F811
     datei = tmp_path / "IMG-1.jpg"
     datei.write_bytes(b"\xff\xd8\xff bild")
-    monkeypatch.setattr(main, "whatsapp_download_media", lambda m, c: str(datei))
+    monkeypatch.setattr(main, "whatsapp_download_media_detail", lambda m, c: (str(datei), None))
     r = main.download_media("m1", "123@s.whatsapp.net")
     assert r["success"] is True
     assert r["file_path"] == str(datei)
@@ -27,7 +27,7 @@ def test_download_media_mit_link(fake_relay, tmp_path, monkeypatch):  # noqa: F8
 def test_download_media_ohne_link(fake_relay, tmp_path, monkeypatch):  # noqa: F811
     datei = tmp_path / "IMG-1.jpg"
     datei.write_bytes(b"x")
-    monkeypatch.setattr(main, "whatsapp_download_media", lambda m, c: str(datei))
+    monkeypatch.setattr(main, "whatsapp_download_media_detail", lambda m, c: (str(datei), None))
     r = main.download_media("m1", "123@s.whatsapp.net", as_link=False)
     assert r == {"success": True, "message": "Media downloaded successfully", "file_path": str(datei)}
     assert fake_relay.abgelegt == []
@@ -37,7 +37,7 @@ def test_download_media_ohne_token(fake_relay, tmp_path, monkeypatch):  # noqa: 
     monkeypatch.delenv("RELAY_INTERN_TOKEN")
     datei = tmp_path / "IMG-1.jpg"
     datei.write_bytes(b"x")
-    monkeypatch.setattr(main, "whatsapp_download_media", lambda m, c: str(datei))
+    monkeypatch.setattr(main, "whatsapp_download_media_detail", lambda m, c: (str(datei), None))
     r = main.download_media("m1", "123@s.whatsapp.net")
     assert r["success"] is True and r["file_path"] == str(datei)
     assert "download_url" not in r

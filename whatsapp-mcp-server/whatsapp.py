@@ -7,6 +7,7 @@ import requests
 import json
 import audio
 import relay
+import transcribe
 
 MESSAGES_DB_PATH = os.getenv(
     "WHATSAPP_DB_PATH",
@@ -59,7 +60,7 @@ class MessageContext:
     after: List[Message]
 
 def message_to_dict(msg: "Message") -> Dict[str, Any]:
-    return {
+    d = {
         "id": msg.id,
         "timestamp": msg.timestamp.isoformat(),
         "sender": msg.sender,
@@ -69,6 +70,11 @@ def message_to_dict(msg: "Message") -> Dict[str, Any]:
         "is_from_me": bool(msg.is_from_me),
         "media_type": msg.media_type,
     }
+    if msg.media_type == "audio":
+        # Sprachnachricht: Transkript anhängen, sobald es vorliegt (transcribe_audio
+        # oder automatische Transkription). None = noch keins.
+        d["transcript"] = transcribe.transcript_text(msg.id, msg.chat_jid)
+    return d
 
 def chat_to_dict(chat: "Chat") -> Dict[str, Any]:
     return {
@@ -801,43 +807,31 @@ def send_audio_message(recipient: str, media_path: str) -> Tuple[bool, str]:
         return False, f"Unexpected error: {str(e)}"
 
 def download_media(message_id: str, chat_jid: str) -> Optional[str]:
-    """Download media from a message and return the local file path.
-    
-    Args:
-        message_id: The ID of the message containing the media
-        chat_jid: The JID of the chat containing the message
-    
+    """Download media from a message and return the local file path (None on failure)."""
+    path, _error = download_media_detail(message_id, chat_jid)
+    return path
+
+
+def download_media_detail(message_id: str, chat_jid: str) -> Tuple[Optional[str], Optional[str]]:
+    """Download media from a message.
+
     Returns:
-        The local file path if download was successful, None otherwise
+        (path, None) on success, (None, error message from the bridge) on failure
     """
+    url = f"{WHATSAPP_API_BASE_URL}/download"
+    payload = {"message_id": message_id, "chat_jid": chat_jid}
     try:
-        url = f"{WHATSAPP_API_BASE_URL}/download"
-        payload = {
-            "message_id": message_id,
-            "chat_jid": chat_jid
-        }
-        
-        response = requests.post(url, json=payload)
-        
-        if response.status_code == 200:
-            result = response.json()
-            if result.get("success", False):
-                path = result.get("path")
-                print(f"Media downloaded successfully: {path}")
-                return path
-            else:
-                print(f"Download failed: {result.get('message', 'Unknown error')}")
-                return None
-        else:
-            print(f"Error: HTTP {response.status_code} - {response.text}")
-            return None
-            
+        response = requests.post(url, json=payload, timeout=(10, 300))
     except requests.RequestException as e:
-        print(f"Request error: {str(e)}")
-        return None
-    except json.JSONDecodeError:
-        print(f"Error parsing response: {response.text}")
-        return None
-    except Exception as e:
-        print(f"Unexpected error: {str(e)}")
-        return None
+        return None, f"Bridge nicht erreichbar: {e}"
+
+    try:
+        result = response.json()
+    except ValueError:
+        return None, f"HTTP {response.status_code}: {response.text[:300]}"
+
+    if response.status_code == 200 and result.get("success", False) and result.get("path"):
+        return result["path"], None
+    message = result.get("message") or f"HTTP {response.status_code}"
+    print(f"Download failed: {message}")
+    return None, message
