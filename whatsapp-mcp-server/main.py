@@ -15,8 +15,15 @@ from whatsapp import (
     send_file as whatsapp_send_file,
     send_file_from_url as whatsapp_send_file_from_url,
     send_audio_message as whatsapp_audio_voice_message,
-    download_media as whatsapp_download_media
+    download_media as whatsapp_download_media,
+    get_media_info as whatsapp_get_media_info,
+    list_image_messages as whatsapp_list_image_messages,
+    get_sender_name as whatsapp_get_sender_name,
 )
+import os
+from concurrent.futures import ThreadPoolExecutor
+from mcp.server.mcpserver.utilities.types import Image
+import bilder
 import relay
 
 # Initialize MCP server
@@ -310,6 +317,132 @@ def download_media(message_id: str, chat_jid: str, as_link: bool = True) -> Dict
         "hinweis": relay.WEITERGABE_HINWEIS,
     })
     return result
+
+
+def _sender_anzeige(sender: Optional[str], is_from_me: bool) -> str:
+    if is_from_me:
+        return "Ich"
+    if not sender:
+        return ""
+    try:
+        return whatsapp_get_sender_name(sender) or sender
+    except Exception:
+        return sender
+
+
+@mcp.tool()
+def get_image(
+    message_id: str,
+    chat_jid: str,
+    max_px: int = bilder.MAX_PX_STANDARD,
+    crop: Optional[List[float]] = None,
+    rotate: str = "auto",
+) -> List[Union[str, Image]]:
+    """Look at a photo from a WhatsApp message as an image (to read type plates, meter readings,
+    documents, damage). Returns a scaled JPEG plus file name, capture time and pixel sizes.
+
+    Find the message with list_messages ([image - Message ID: ...]) or contact_sheet.
+    To pass the original file on to other systems use download_media instead.
+
+    Args:
+        message_id: ID of the message containing the photo
+        chat_jid: JID of the chat containing the message
+        max_px: Longest edge of the returned image, 200-2400 (default 1600)
+        crop: Optional cut-out [x0, y0, x1, y1] in percent of the (rotated) image, e.g. [40, 20, 80, 60]
+        rotate: auto (EXIF orientation), 90, 180 or 270 (clockwise)
+    """
+    info = whatsapp_get_media_info(message_id, chat_jid)
+    if not info:
+        raise ToolError(f"Nachricht {message_id} in {chat_jid} nicht gefunden")
+    if not bilder.ist_bild(info["media_type"], info["filename"]):
+        raise ToolError(
+            f"Nachricht enthält kein Foto (media_type={info['media_type'] or 'keiner'}). "
+            "Für andere Medien download_media verwenden."
+        )
+    pfad = whatsapp_download_media(message_id, chat_jid)
+    if not pfad:
+        raise ToolError("Foto konnte nicht von WhatsApp geladen werden (bei alten Nachrichten oft abgelaufen)")
+    try:
+        g = bilder.rendern(pfad, max_px=max_px, crop=crop, rotate=rotate)
+    except bilder.BildFehler as e:
+        raise ToolError(str(e)) from e
+    zeilen = [
+        f"Datei: {os.path.basename(pfad)}",
+        f"Nachricht vom {info['timestamp']} von {_sender_anzeige(info['sender'], info['is_from_me'])}",
+    ]
+    if info.get("content"):
+        zeilen.append(f"Bildunterschrift: {info['content']}")
+    if g.aufnahme:
+        zeilen.append(f"Aufnahme (EXIF): {g.aufnahme}")
+    zeilen.append(f"Original {g.orig_breite}×{g.orig_hoehe} px, geliefert {g.breite}×{g.hoehe} px"
+                  + (f", Ausschnitt {crop} %" if crop else ""))
+    return ["\n".join(zeilen), Image(data=g.daten, format="jpeg")]
+
+
+@mcp.tool()
+def contact_sheet(
+    chat_jid: str,
+    after: Optional[str] = None,
+    before: Optional[str] = None,
+    page: int = 0,
+) -> List[Union[str, Image]]:
+    """Numbered overview sheet of the photos in a WhatsApp chat (36 per sheet, oldest first) with a
+    table Nr | message_id | time | sender | caption. Use it to find the right photo, then open it
+    with get_image(message_id, chat_jid).
+
+    Args:
+        chat_jid: JID of the chat (list_chats / search_contacts)
+        after: Only photos after this ISO-8601 date/time
+        before: Only photos before this ISO-8601 date/time
+        page: Sheet number starting at 0
+    """
+    if page < 0:
+        raise ToolError("page muss >= 0 sein")
+    try:
+        gesamt, eintraege = whatsapp_list_image_messages(
+            chat_jid, after=after, before=before,
+            limit=bilder.BOGEN_PRO_BLATT, offset=page * bilder.BOGEN_PRO_BLATT,
+        )
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    if gesamt == 0:
+        return ["Keine Fotos in diesem Chat (im gewählten Zeitraum)."]
+    blaetter = (gesamt + bilder.BOGEN_PRO_BLATT - 1) // bilder.BOGEN_PRO_BLATT
+    if not eintraege:
+        raise ToolError(f"Blatt {page} gibt es nicht, es gibt {blaetter} Blätter (page 0 bis {blaetter - 1})")
+
+    start = page * bilder.BOGEN_PRO_BLATT + 1
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pfade = list(pool.map(lambda e: whatsapp_download_media(e["message_id"], chat_jid), eintraege))
+    try:
+        bogen = bilder.kontaktbogen([(start + i, p) for i, p in enumerate(pfade)])
+    except bilder.BildFehler as e:
+        raise ToolError(str(e)) from e
+
+    namen: Dict[str, str] = {}
+    zeilen = [
+        f"Blatt {page + 1} von {blaetter} · Fotos {start}–{start + len(eintraege) - 1} von {gesamt}",
+        "",
+        "| Nr | message_id | Zeit | Absender | Bildunterschrift |",
+        "|---|---|---|---|---|",
+    ]
+    fehlend = 0
+    for i, (e, p) in enumerate(zip(eintraege, pfade)):
+        schluessel = "me" if e["is_from_me"] else (e["sender"] or "")
+        if schluessel not in namen:
+            namen[schluessel] = _sender_anzeige(e["sender"], e["is_from_me"])
+        text = (e["content"] or "").replace("|", "/").replace("\n", " ")[:80]
+        if not p:
+            fehlend += 1
+            text = (text + " (nicht ladbar)").strip()
+        zeilen.append(f"| {start + i} | {e['message_id']} | {e['timestamp']} | {namen[schluessel]} | {text} |")
+    if fehlend:
+        zeilen.append("")
+        zeilen.append(f"{fehlend} Foto(s) nicht ladbar, bei alten Nachrichten liefert WhatsApp das Medium oft nicht mehr.")
+    if page + 1 < blaetter:
+        zeilen.append(f"Weiter mit page={page + 1}.")
+    return ["\n".join(zeilen), Image(data=bogen, format="jpeg")]
+
 
 def _run_sse() -> None:
     import logging

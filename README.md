@@ -140,6 +140,8 @@ Claude can access the following tools to interact with WhatsApp:
 - **send_file**: Send a file (image, video, raw audio, document) to a specified recipient – from a path (`media_path`) or a URL such as a file-relay link (`media_url`)
 - **send_audio_message**: Send an audio file as a WhatsApp voice message (requires the file to be an .ogg opus file or ffmpeg must be installed)
 - **download_media**: Download media from a WhatsApp message; returns the local file path and (with a relay token) a short-lived `download_url`
+- **get_image**: Look at a photo from a message as an image (scaled JPEG, optional `crop` in percent and `rotate`), e.g. to read type plates
+- **contact_sheet**: Numbered overview sheet of the photos in a chat (36 per sheet) with a table of `message_id`s for `get_image`
 
 ### Media Handling Features
 
@@ -191,6 +193,7 @@ MCP-Container und Bridge teilen sich das Volume `whatsapp-store`, beide unter
 | `RELAY_INTERN_TOKEN` (oder `RELAY_INTERN_TOKEN_FILE`) | – | Token für `/intern/ablegen`; ohne Token keine Links |
 | `RELAY_PUBLIC_HOST` | `relay.bay-ram.de` | URLs auf diesen Host werden intern geholt |
 | `WHATSAPP_MEDIA_MAX_MB` | `100` | Größenlimit für `send_file(media_url=…)` |
+| `WHATSAPP_IMAGE_MAX_MB` | `20` | Größenlimit für `get_image` und `contact_sheet` |
 | `WHATSAPP_MEDIA_TMP_DIR` | `<Verzeichnis von WHATSAPP_DB_PATH>/relay-tmp` | Zwischenablage für abgeholte Dateien; muss für die Bridge unter demselben Pfad lesbar sein |
 
 `RELAY_INTERN_TOKEN_FILE=/run/secrets/…` wird beim Start von `env-secrets.sh`

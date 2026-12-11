@@ -841,3 +841,65 @@ def download_media(message_id: str, chat_jid: str) -> Optional[str]:
     except Exception as e:
         print(f"Unexpected error: {str(e)}")
         return None
+
+
+BILD_SQL = (
+    "(messages.media_type = 'image' OR (messages.media_type = 'document' AND ("
+    + " OR ".join(f"lower(messages.filename) LIKE '%{e}'" for e in
+                  (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"))
+    + ")))"
+)
+
+
+def get_media_info(message_id: str, chat_jid: str) -> Optional[Dict[str, Any]]:
+    """Medienangaben einer Nachricht (media_type, filename, timestamp, sender, content)."""
+    conn = sqlite3.connect(MESSAGES_DB_PATH)
+    try:
+        row = conn.execute(
+            "SELECT media_type, filename, timestamp, sender, content, is_from_me, file_length "
+            "FROM messages WHERE id = ? AND chat_jid = ?",
+            (message_id, chat_jid),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    return {
+        "media_type": row[0], "filename": row[1], "timestamp": row[2], "sender": row[3],
+        "content": row[4], "is_from_me": bool(row[5]), "file_length": row[6],
+    }
+
+
+def list_image_messages(
+    chat_jid: str,
+    after: Optional[str] = None,
+    before: Optional[str] = None,
+    limit: int = 36,
+    offset: int = 0,
+) -> Tuple[int, List[Dict[str, Any]]]:
+    """Bildnachrichten eines Chats, älteste zuerst. Gibt (Gesamtzahl, Seite) zurück."""
+    where = ["messages.chat_jid = ?", BILD_SQL]
+    params: List[Any] = [chat_jid]
+    for name, wert, op in (("after", after, ">"), ("before", before, "<")):
+        if wert:
+            try:
+                params.append(datetime.fromisoformat(wert))
+            except ValueError:
+                raise ValueError(f"Invalid date format for '{name}': {wert}. Please use ISO-8601 format.")
+            where.append(f"messages.timestamp {op} ?")
+    bedingung = " AND ".join(where)
+    conn = sqlite3.connect(MESSAGES_DB_PATH)
+    try:
+        gesamt = conn.execute(f"SELECT COUNT(*) FROM messages WHERE {bedingung}", params).fetchone()[0]
+        rows = conn.execute(
+            "SELECT id, timestamp, sender, content, is_from_me, filename FROM messages "
+            f"WHERE {bedingung} ORDER BY timestamp ASC LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        ).fetchall()
+    finally:
+        conn.close()
+    return gesamt, [
+        {"message_id": r[0], "timestamp": r[1], "sender": r[2], "content": r[3],
+         "is_from_me": bool(r[4]), "filename": r[5]}
+        for r in rows
+    ]
