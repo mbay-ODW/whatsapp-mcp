@@ -9,7 +9,9 @@ RUN uv pip install --system \
     "mcp[cli]>=2.3,<3" \
     "requests>=2.32.3" \
     "uvicorn>=0.34.0" \
-    "starlette>=0.46.0"
+    "starlette>=0.46.0" \
+    "pillow>=11" \
+    "pillow-heif>=0.21"
 COPY whatsapp-mcp-server/ .
 
 ENV MCP_TRANSPORT=sse
