@@ -48,6 +48,13 @@ services:
       - WHISPER_BEARER=${WHISPER_BEARER:-}
       - WHISPER_AUTO=${WHISPER_AUTO:-false}
       - WHISPER_AUTO_MAX_AGE_HOURS=${WHISPER_AUTO_MAX_AGE_HOURS:-72}
+      # Fotos mit der Claude-API beschreiben (Feld "description", Tool describe_image).
+      # Key besser als Secret: ANTHROPIC_API_KEY_FILE=/run/secrets/…
+      # DESCRIBE_AUTO=true beschreibt neue Fotos im Hintergrund (ohne Status-Meldungen).
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - DESCRIBE_MODEL=${DESCRIBE_MODEL:-claude-opus-5-5}
+      - DESCRIBE_AUTO=${DESCRIBE_AUTO:-false}
+      - DESCRIBE_AUTO_MAX_AGE_HOURS=${DESCRIBE_AUTO_MAX_AGE_HOURS:-72}
     # Gleiches Volume am gleichen Pfad wie die Bridge: Pfade aus download_media
     # sind hier lesbar, und von send_file(media_url=...) abgeholte Dateien
     # (/app/store/relay-tmp/…) kann die Bridge lesen. Nicht ändern.

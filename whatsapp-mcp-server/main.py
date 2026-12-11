@@ -25,6 +25,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from mcp.server.mcpserver.utilities.types import Image
 import bilder
+import describe
 import relay
 import transcribe
 
@@ -82,6 +83,9 @@ def list_messages(
 
     Voice messages (media_type "audio") carry a "transcript" field: the Whisper transcript,
     or null if there is none yet. Use transcribe_audio to create one.
+    Photos (media_type "image") carry a "description" field: a short description plus the
+    legible text, or null if there is none yet. Use describe_image to create one, or
+    get_image to look at the photo yourself.
     """
     messages = whatsapp_list_messages(
         after=after,
@@ -348,6 +352,39 @@ def transcribe_audio(
     return transcribe.transcribe_message(
         message_id, chat_jid, whatsapp_download_media_detail,
         initial_prompt=initial_prompt, force=force,
+    )
+
+@mcp.tool()
+def describe_image(
+    message_id: str,
+    chat_jid: str,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """Describe a WhatsApp photo (media_type "image") in German with the Claude API: what it shows
+    and the legible text (companies, amounts, dates, numbers, type plates).
+
+    The description is stored, so later calls and list_messages/get_message_context
+    (field "description") return it without asking Claude again. To look at the photo
+    yourself (details, crops) use get_image.
+
+    Args:
+        message_id: The ID of the message containing the photo
+        chat_jid: The JID of the chat containing the message
+        force: Describe again even if a description is already stored (default False)
+
+    Returns:
+        status "done" with description and model; "pending" if it is being described right now
+        (call again shortly); or "error" with a reason
+    """
+    info = whatsapp_get_media_info(message_id, chat_jid)
+    if not info:
+        return {"status": "error", "error": f"Nachricht {message_id} in {chat_jid} nicht gefunden"}
+    if not bilder.ist_bild(info["media_type"], info["filename"]):
+        return {"status": "error",
+                "error": f"Nachricht enthält kein Foto (media_type={info['media_type'] or 'keiner'})."}
+    return describe.describe_message(
+        message_id, chat_jid, whatsapp_download_media_detail,
+        caption=info.get("content") or None, force=force,
     )
 
 def _sender_anzeige(sender: Optional[str], is_from_me: bool) -> str:
@@ -852,6 +889,8 @@ if __name__ == "__main__":
     import os
     # Neue Sprachnachrichten im Hintergrund transkribieren (nur mit WHISPER_AUTO=true).
     transcribe.start_auto_worker(whatsapp_download_media_detail)
+    # Neue Fotos im Hintergrund beschreiben (nur mit DESCRIBE_AUTO=true).
+    describe.start_auto_worker(whatsapp_download_media_detail)
     if os.getenv("MCP_TRANSPORT", "stdio") == "sse":
         _run_sse()
     else:

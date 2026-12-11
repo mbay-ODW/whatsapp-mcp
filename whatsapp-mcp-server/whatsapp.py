@@ -7,6 +7,7 @@ import requests
 import json
 import audio
 import relay
+import describe
 import transcribe
 
 MESSAGES_DB_PATH = os.getenv(
@@ -74,6 +75,9 @@ def message_to_dict(msg: "Message") -> Dict[str, Any]:
         # Sprachnachricht: Transkript anhängen, sobald es vorliegt (transcribe_audio
         # oder automatische Transkription). None = noch keins.
         d["transcript"] = transcribe.transcript_text(msg.id, msg.chat_jid)
+    elif msg.media_type == "image":
+        # Foto: Beschreibung (Claude) anhängen, sobald sie vorliegt. None = noch keine.
+        d["description"] = describe.description_text(msg.id, msg.chat_jid)
     return d
 
 def chat_to_dict(chat: "Chat") -> Dict[str, Any]:

@@ -141,6 +141,7 @@ Claude can access the following tools to interact with WhatsApp:
 - **send_audio_message**: Send an audio file as a WhatsApp voice message (requires the file to be an .ogg opus file or ffmpeg must be installed)
 - **download_media**: Download media from a WhatsApp message; returns the local file path and (with a relay token) a short-lived `download_url`
 - **transcribe_audio**: Transcribe a voice message with the self-hosted whisper-service; the transcript is stored and shown as `transcript` on audio messages
+- **describe_image**: Describe a photo in German with the Claude API (what it shows plus legible text); the description is stored and shown as `description` on image messages
 - **get_image**: Look at a photo from a message as an image (scaled JPEG, optional `crop` in percent and `rotate`), e.g. to read type plates
 - **contact_sheet**: Numbered overview sheet of the photos in a chat (36 per sheet) with a table of `message_id`s for `get_image`
 
@@ -233,6 +234,38 @@ aus dem whisper-service oder `null`, solange es keinen gibt.
 | `WHISPER_AUTO_MAX_ATTEMPTS` | `3` | Versuche je Nachricht |
 
 Der MCP-Container muss im selben Docker-Netz wie `whisper-service` hängen.
+
+#### Fotos beschreiben (Claude-API)
+
+Fotos (`media_type: "image"`) bekommen in `list_messages`, `get_message_context`
+und `get_last_interaction` ein Feld `description`: ein bis drei Sätze, was zu sehen
+ist, und darunter `Text:` mit dem lesbaren Inhalt (Firmen, Beträge, Daten, Nummern,
+Typenschilder), oder `null`, solange es keine gibt.
+
+- **`describe_image(message_id, chat_jid, force=False)`** lädt das Foto über die
+  Bridge, verkleinert es (längste Kante `DESCRIBE_MAX_PX`) und schickt es an die
+  Claude-API. Eine Bildunterschrift aus dem Chat geht als Kontext mit. Ergebnis
+  `status`: `done` (mit `description`, `model`), `pending` (wird gerade beschrieben)
+  oder `error` (mit Grund). Lehnt das Modell ab, springt serverseitig ein anderes
+  ein (`fallbacks: "default"`); lehnen alle ab, wird das als Fehler gespeichert.
+- Mit **`DESCRIBE_AUTO=true`** beschreibt ein Hintergrund-Thread neue Fotos selbst.
+  Status-Meldungen (`status@broadcast`) bleiben außen vor
+  (`DESCRIBE_AUTO_SKIP_STATUS=false` schaltet das ab). Pro Foto höchstens
+  `DESCRIBE_AUTO_MAX_ATTEMPTS` Versuche.
+- Beschreibungen liegen in `descriptions.db` neben `messages.db`.
+- Die Fotos gehen dabei an die Claude-API von Anthropic.
+
+| Variable | Standard | Zweck |
+|---|---|---|
+| `ANTHROPIC_API_KEY` (oder `ANTHROPIC_API_KEY_FILE`) | – | API-Key; ohne Key keine Beschreibung |
+| `DESCRIBE_MODEL` | `claude-opus-5-5` | Modell |
+| `DESCRIBE_EFFORT` | Modell-Standard | `low`, `medium` oder `high` |
+| `DESCRIBE_MAX_PX` | `1568` | längste Bildkante, die an die API geht |
+| `DESCRIBE_AUTO` | `false` | neue Fotos automatisch beschreiben |
+| `DESCRIBE_AUTO_INTERVAL` | `60` | Sekunden zwischen zwei Durchläufen |
+| `DESCRIBE_AUTO_MAX_AGE_HOURS` | `72` | nur Nachrichten aus diesem Zeitraum |
+| `DESCRIBE_AUTO_MAX_ATTEMPTS` | `3` | Versuche je Foto |
+| `DESCRIBE_AUTO_SKIP_STATUS` | `true` | Status-Meldungen auslassen |
 
 #### Medien-Download (Bridge)
 
