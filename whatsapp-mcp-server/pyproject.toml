@@ -11,3 +11,12 @@ dependencies = [
     "uvicorn>=0.34.0",
     "starlette>=0.46.0",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

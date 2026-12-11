@@ -6,12 +6,20 @@ import os.path
 import requests
 import json
 import audio
+import relay
 
 MESSAGES_DB_PATH = os.getenv(
     "WHATSAPP_DB_PATH",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'whatsapp-bridge', 'store', 'messages.db')
 )
 WHATSAPP_API_BASE_URL = os.getenv("WHATSAPP_BRIDGE_URL", "http://localhost:8080") + "/api"
+# Abgeholte Dateien (send_file mit media_url) landen hier. Das Verzeichnis muss
+# für die Bridge unter demselben Pfad lesbar sein – im Container liegt es im
+# gemeinsamen store-Volume (/app/store), das MCP und Bridge beide einbinden.
+MEDIA_TMP_DIR = os.getenv(
+    "WHATSAPP_MEDIA_TMP_DIR",
+    os.path.join(os.path.dirname(os.path.abspath(MESSAGES_DB_PATH)), "relay-tmp")
+)
 
 @dataclass
 class Message:
@@ -730,6 +738,27 @@ def send_file(recipient: str, media_path: str) -> Tuple[bool, str]:
         return False, f"Error parsing response: {response.text}"
     except Exception as e:
         return False, f"Unexpected error: {str(e)}"
+
+def send_file_from_url(recipient: str, media_url: str) -> Tuple[bool, str]:
+    """Holt die Datei von media_url (z. B. ein Relay-Link), sendet sie über die
+    Bridge und löscht sie danach wieder."""
+    if not recipient:
+        return False, "Recipient must be provided"
+    if not media_url:
+        return False, "Media URL must be provided"
+    try:
+        path, _mime, size = relay.abholen(media_url, MEDIA_TMP_DIR)
+    except relay.RelayError as e:
+        return False, str(e)
+    except OSError as e:
+        return False, f"Datei konnte nicht nach {MEDIA_TMP_DIR} geschrieben werden: {e}"
+    try:
+        success, status_message = send_file(recipient, path)
+        if success:
+            status_message = f"{status_message} ({os.path.basename(path)}, {size} Bytes)"
+        return success, status_message
+    finally:
+        relay.aufraeumen(path)
 
 def send_audio_message(recipient: str, media_path: str) -> Tuple[bool, str]:
     try:

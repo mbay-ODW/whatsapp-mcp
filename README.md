@@ -137,9 +137,9 @@ Claude can access the following tools to interact with WhatsApp:
 - **get_last_interaction**: Get the most recent message with a contact
 - **get_message_context**: Retrieve context around a specific message
 - **send_message**: Send a WhatsApp message to a specified phone number or group JID
-- **send_file**: Send a file (image, video, raw audio, document) to a specified recipient
+- **send_file**: Send a file (image, video, raw audio, document) to a specified recipient – from a path (`media_path`) or a URL such as a file-relay link (`media_url`)
 - **send_audio_message**: Send an audio file as a WhatsApp voice message (requires the file to be an .ogg opus file or ffmpeg must be installed)
-- **download_media**: Download media from a WhatsApp message and get the local file path
+- **download_media**: Download media from a WhatsApp message; returns the local file path and (with a relay token) a short-lived `download_url`
 
 ### Media Handling Features
 
@@ -158,6 +158,46 @@ You can send various media types to your WhatsApp contacts:
 #### Media Downloading
 
 By default, just the metadata of the media is stored in the local database. The message will indicate that media was sent. To access this media you need to use the download_media tool which takes the `message_id` and `chat_jid` (which are shown when printing messages containing the meda), this downloads the media and then returns the file path which can be then opened or passed to another tool.
+
+#### Medien über den File-Relay weitergeben
+
+Lokale Pfade nützen außerhalb der WhatsApp-Container nichts. Deshalb arbeiten
+`download_media` und `send_file` mit dem zentralen File-Relay (Repo `file-relay`):
+
+- **`download_media(message_id, chat_jid, as_link=True)`** lädt das Medium über die
+  Bridge herunter, legt es im Relay ab (`quelle=whatsapp-mcp`) und liefert zusätzlich
+  `download_url`, `expires_in_seconds`, `mime_type`, `size` und einen Hinweis zur
+  Weitergabe: Paperless `post_document(url=…)`, Nextcloud `upload_from_url(url=…)`,
+  Mail `attach_from` (url), HERO `hero_upload_document(source_url=…)`. Ohne Token oder
+  mit `as_link=False` kommt wie bisher nur `file_path` (plus `link_error`).
+- **`send_file(recipient, media_path=None, media_url=None)`**: entweder ein Pfad, den
+  die Bridge lesen kann, oder eine URL. Die Datei wird abgeholt, nach
+  `/app/store/relay-tmp/<id>/` geschrieben, gesendet und danach gelöscht.
+  - nur `https://`; Links auf `RELAY_PUBLIC_HOST` werden intern über
+    `RELAY_INTERN_URL` (http im Docker-Netz) geholt
+  - andere Hosts werden per DNS aufgelöst, private/interne Adressen abgelehnt;
+    Weiterleitungen werden einzeln geprüft (höchstens 5)
+  - Größenlimit `WHATSAPP_MEDIA_MAX_MB` (Standard 100) beim Streamen
+  - Dateiname aus `Content-Disposition` (`filename*` zuerst), sonst aus dem letzten
+    Pfadsegment; fehlt die Endung, wird sie aus dem `Content-Type` abgeleitet. Die
+    Endung entscheidet, ob WhatsApp ein Bild, Video, Audio oder Dokument bekommt.
+
+MCP-Container und Bridge teilen sich das Volume `whatsapp-store`, beide unter
+`/app/store`. Pfade der Bridge sind deshalb im MCP-Container gültig und umgekehrt.
+
+| Variable | Standard | Zweck |
+|---|---|---|
+| `RELAY_INTERN_URL` | `http://file-relay:8000` | Relay im gemeinsamen Docker-Netz |
+| `RELAY_INTERN_TOKEN` (oder `RELAY_INTERN_TOKEN_FILE`) | – | Token für `/intern/ablegen`; ohne Token keine Links |
+| `RELAY_PUBLIC_HOST` | `relay.bay-ram.de` | URLs auf diesen Host werden intern geholt |
+| `WHATSAPP_MEDIA_MAX_MB` | `100` | Größenlimit für `send_file(media_url=…)` |
+| `WHATSAPP_MEDIA_TMP_DIR` | `<Verzeichnis von WHATSAPP_DB_PATH>/relay-tmp` | Zwischenablage für abgeholte Dateien; muss für die Bridge unter demselben Pfad lesbar sein |
+
+`RELAY_INTERN_TOKEN_FILE=/run/secrets/…` wird beim Start von `env-secrets.sh`
+geladen (Entrypoint von `Dockerfile.mcp`). Der MCP-Container muss im selben
+Docker-Netz wie `file-relay` hängen.
+
+Tests: `cd whatsapp-mcp-server && uv run --group dev pytest -q`
 
 ## Technical Details
 

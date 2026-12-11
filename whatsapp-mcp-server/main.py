@@ -13,9 +13,11 @@ from whatsapp import (
     get_message_context as whatsapp_get_message_context,
     send_message as whatsapp_send_message,
     send_file as whatsapp_send_file,
+    send_file_from_url as whatsapp_send_file_from_url,
     send_audio_message as whatsapp_audio_voice_message,
     download_media as whatsapp_download_media
 )
+import relay
 
 # Initialize MCP server
 class KlartextServer(MCPServer):
@@ -198,20 +200,37 @@ def send_message(
     }
 
 @mcp.tool()
-def send_file(recipient: str, media_path: str) -> Dict[str, Any]:
+def send_file(
+    recipient: str,
+    media_path: Optional[str] = None,
+    media_url: Optional[str] = None
+) -> Dict[str, Any]:
     """Send a file such as a picture, raw audio, video or document via WhatsApp to the specified recipient. For group messages use the JID.
-    
+
+    Give either media_path or media_url. Use media_url for files from other systems, e.g. a
+    download_url from the file relay (Paperless, Nextcloud, Mail, HERO, another WhatsApp instance):
+    the server fetches the file itself, sends it and deletes it afterwards.
+
     Args:
         recipient: The recipient - either a phone number with country code but no + or other symbols,
                  or a JID (e.g., "123456789@s.whatsapp.net" or a group JID like "123456789@g.us")
-        media_path: The absolute path to the media file to send (image, video, document)
-    
+        media_path: The absolute path to the media file to send (image, video, document), readable by the bridge
+        media_url: Alternatively an https URL (or relay link) to fetch the file from. The file extension
+                 (from the file name or Content-Type) decides whether it is sent as image, video, audio or document.
+
     Returns:
         A dictionary containing success status and a status message
     """
-    
-    # Call the whatsapp_send_file function
-    success, status_message = whatsapp_send_file(recipient, media_path)
+    if media_path and media_url:
+        return {
+            "success": False,
+            "message": "Give either media_path or media_url, not both"
+        }
+    if media_url:
+        success, status_message = whatsapp_send_file_from_url(recipient, media_url)
+    else:
+        # Call the whatsapp_send_file function
+        success, status_message = whatsapp_send_file(recipient, media_path or "")
     return {
         "success": success,
         "message": status_message
@@ -236,29 +255,61 @@ def send_audio_message(recipient: str, media_path: str) -> Dict[str, Any]:
     }
 
 @mcp.tool()
-def download_media(message_id: str, chat_jid: str) -> Dict[str, Any]:
-    """Download media from a WhatsApp message and get the local file path.
-    
+def download_media(message_id: str, chat_jid: str, as_link: bool = True) -> Dict[str, Any]:
+    """Download media from a WhatsApp message. By default the file is also placed in the file relay
+    and a short-lived download_url is returned that other MCP servers can fetch.
+
+    Pass download_url on unchanged (do not open it yourself, it usually works only once):
+    Paperless post_document(url=...), Nextcloud upload_from_url(url=...),
+    Mail attach_from (url=...), HERO hero_upload_document(source_url=...),
+    WhatsApp send_file(media_url=...).
+
     Args:
         message_id: The ID of the message containing the media
         chat_jid: The JID of the chat containing the message
-    
+        as_link: Also place the file in the file relay and return download_url (default True)
+
     Returns:
-        A dictionary containing success status, a status message, and the file path if successful
+        A dictionary containing success status, a status message, the file path (inside the
+        containers) and, with as_link, download_url, expires_in_seconds, mime_type and size
     """
     file_path = whatsapp_download_media(message_id, chat_jid)
-    
-    if file_path:
-        return {
-            "success": True,
-            "message": "Media downloaded successfully",
-            "file_path": file_path
-        }
-    else:
+
+    if not file_path:
         return {
             "success": False,
             "message": "Failed to download media"
         }
+
+    result: Dict[str, Any] = {
+        "success": True,
+        "message": "Media downloaded successfully",
+        "file_path": file_path
+    }
+    if not as_link:
+        return result
+
+    try:
+        abgelegt = relay.ablegen(file_path)
+    except relay.RelayError as e:
+        result["link_error"] = str(e)
+        result["hinweis"] = (
+            "Kein Link erzeugt. file_path gilt nur innerhalb der WhatsApp-Container "
+            "und ist für andere Systeme nicht erreichbar."
+        )
+        return result
+
+    result.update({
+        "message": "Media downloaded and placed in the file relay",
+        "download_url": abgelegt.get("download_url"),
+        "expires_in_seconds": abgelegt.get("expires_in_seconds"),
+        "mime_type": abgelegt.get("mime_type"),
+        "size": abgelegt.get("size_bytes"),
+        "filename": abgelegt.get("filename"),
+        "max_downloads": abgelegt.get("max_downloads"),
+        "hinweis": relay.WEITERGABE_HINWEIS,
+    })
+    return result
 
 def _run_sse() -> None:
     import logging

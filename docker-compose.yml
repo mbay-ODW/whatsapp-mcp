@@ -30,6 +30,18 @@ services:
       - OIDC_INTROSPECTION_URL=${OIDC_INTROSPECTION_URL:-https://authelia.${DOMAIN}/api/oidc/introspection}
       - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-whatsapp-mcp}
       - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET}
+      # File-Relay: download_media legt Medien dort ab (download_url),
+      # send_file(media_url=...) holt Relay-Links intern über RELAY_INTERN_URL.
+      # Ohne Token liefert download_media nur den Pfad im Container.
+      # Statt RELAY_INTERN_TOKEN geht auch RELAY_INTERN_TOKEN_FILE=/run/secrets/…
+      # (Docker-Secret, wird von env-secrets.sh beim Start geladen).
+      - RELAY_INTERN_URL=${RELAY_INTERN_URL:-http://file-relay:8000}
+      - RELAY_INTERN_TOKEN=${RELAY_INTERN_TOKEN:-}
+      - RELAY_PUBLIC_HOST=${RELAY_PUBLIC_HOST:-relay.bay-ram.de}
+      - WHATSAPP_MEDIA_MAX_MB=${WHATSAPP_MEDIA_MAX_MB:-100}
+    # Gleiches Volume am gleichen Pfad wie die Bridge: Pfade aus download_media
+    # sind hier lesbar, und von send_file(media_url=...) abgeholte Dateien
+    # (/app/store/relay-tmp/…) kann die Bridge lesen. Nicht ändern.
     volumes:
       - whatsapp-store:/app/store
     expose:

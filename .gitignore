@@ -3,3 +3,8 @@ claude_desktop_config.json
 whatsapp.log
 # local build artifacts
 whatsapp-bridge/whatsapp-client
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
