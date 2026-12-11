@@ -43,6 +43,11 @@ HTTP_TIMEOUT = (10, 120)
 ERLAUBTE_ENDUNGEN = {"m4a", "mp3", "wav", "ogg", "flac", "webm", "mp4"}
 
 
+# Anfang der Fehlermeldung von whatsapp.download_media_detail, wenn die Bridge
+# nicht antwortet. Solche Fehler zählen nicht als Fehlversuch der Nachricht.
+BRIDGE_NICHT_ERREICHBAR = "Bridge nicht erreichbar"
+
+
 class TranscribeError(Exception):
     """Verständliche Fehlermeldung für das Modell."""
 
@@ -278,6 +283,11 @@ def transcribe_message(
             pfad, fehler = download(message_id, chat_jid)
             if not pfad:
                 fehler = fehler or "Download fehlgeschlagen"
+                with _laufend_lock:
+                    _laufend.pop(schluessel, None)
+                if fehler.startswith(BRIDGE_NICHT_ERREICHBAR):
+                    # Bridge startet noch/ist kurz weg: kein Fehlversuch für die Nachricht.
+                    return {"status": "error", "error": f"Download: {fehler}"}
                 _save(message_id, chat_jid, status="error", error=f"Download: {fehler}")
                 with _laufend_lock:
                     _laufend.pop(schluessel, None)
@@ -382,6 +392,8 @@ def start_auto_worker(download: DownloadFn) -> bool:
     def schleife() -> None:
         intervall = max(10, _int_env("WHISPER_AUTO_INTERVAL", 60))
         log.info("Automatische Transkription aktiv (alle %ss, %s)", intervall, whisper_url())
+        # Beim Start der Bridge Zeit lassen, sich mit WhatsApp zu verbinden.
+        time.sleep(intervall)
         while True:
             try:
                 run_auto_once(download)

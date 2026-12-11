@@ -155,3 +155,11 @@ def test_download_media_meldet_bridge_fehler(monkeypatch):
     assert pfad is None and "403" in fehler
     r = main.download_media("m1", "1@lid")
     assert r["success"] is False and "403" in r["message"]
+
+
+def test_bridge_nicht_erreichbar_zaehlt_nicht(umgebung):
+    r = transcribe.transcribe_message(
+        "a1", "1@lid", lambda m, c: (None, "Bridge nicht erreichbar: Connection refused"))
+    assert r["status"] == "error"
+    assert transcribe.get_transcript("a1", "1@lid") is None
+    assert transcribe.pending_audio_messages(72, 1) == [("a1", "1@lid")]
