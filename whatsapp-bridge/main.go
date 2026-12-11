@@ -666,13 +666,10 @@ func extractDirectPathFromURL(url string) string {
 		return url // Return original URL if parsing fails
 	}
 
-	pathPart := parts[1]
-
-	// Remove query parameters
-	pathPart = strings.SplitN(pathPart, "?", 2)[0]
-
-	// Create proper direct path format
-	return "/" + pathPart
+	// Die Query (ccb, oh, oe, _nc_sid) gehört zum Direct Path: Sie trägt die
+	// Signatur der CDN-URL. whatsmeow hängt "&hash=…" direkt an; ohne Query
+	// antwortet das CDN mit 403.
+	return "/" + parts[1]
 }
 
 // Start a REST API server to expose the WhatsApp client functionality
