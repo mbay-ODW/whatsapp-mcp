@@ -86,6 +86,10 @@ def list_messages(
     Photos (media_type "image") carry a "description" field: a short description plus the
     legible text, or null if there is none yet. Use describe_image to create one, or
     get_image to look at the photo yourself.
+    Documents (media_type "document": PDF, Word, Excel, PowerPoint, OpenDocument, text, images
+    sent as files) carry a "description" field too: document type, summary and key data
+    (amounts, deadlines, reference numbers), or null if there is none yet. Use
+    describe_document to create one.
     """
     messages = whatsapp_list_messages(
         after=after,
@@ -385,6 +389,46 @@ def describe_image(
     return describe.describe_message(
         message_id, chat_jid, whatsapp_download_media_detail,
         caption=info.get("content") or None, force=force,
+        media_type=info["media_type"], filename=info["filename"],
+    )
+
+@mcp.tool()
+def describe_document(
+    message_id: str,
+    chat_jid: str,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """Summarize a document sent via WhatsApp (media_type "document") in German with the Claude
+    API: document type, issuer and date, a short summary and key data (amounts net/gross,
+    deadlines, invoice/offer/file numbers, addresses, products, technical values).
+
+    Supported: PDF (also scans; long PDFs only the first pages), Word (.docx), Excel
+    (.xlsx), PowerPoint (.pptx), OpenDocument (.odt/.ods/.odp), text files (.txt, .csv,
+    .html, ...) and images sent as files. Old binary formats (.doc, .xls), archives and
+    videos are not supported. The result is stored, so later calls and list_messages
+    (field "description") return it without asking Claude again. To pass the file itself to
+    another system use download_media.
+
+    Args:
+        message_id: The ID of the message containing the document
+        chat_jid: The JID of the chat containing the message
+        force: Summarize again even if a summary is already stored (default False)
+
+    Returns:
+        status "done" with description and model; "pending" if it is being processed right now
+        (call again shortly); or "error" with a reason
+    """
+    info = whatsapp_get_media_info(message_id, chat_jid)
+    if not info:
+        return {"status": "error", "error": f"Nachricht {message_id} in {chat_jid} nicht gefunden"}
+    if info["media_type"] != "document":
+        return {"status": "error",
+                "error": f"Nachricht enthält kein Dokument (media_type={info['media_type'] or 'keiner'}). "
+                         "Für Fotos describe_image nutzen."}
+    return describe.describe_message(
+        message_id, chat_jid, whatsapp_download_media_detail,
+        caption=info.get("content") or None, force=force,
+        media_type=info["media_type"], filename=info["filename"],
     )
 
 def _sender_anzeige(sender: Optional[str], is_from_me: bool) -> str:

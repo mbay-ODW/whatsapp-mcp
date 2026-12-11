@@ -142,6 +142,7 @@ Claude can access the following tools to interact with WhatsApp:
 - **download_media**: Download media from a WhatsApp message; returns the local file path and (with a relay token) a short-lived `download_url`
 - **transcribe_audio**: Transcribe a voice message with the self-hosted whisper-service; the transcript is stored and shown as `transcript` on audio messages
 - **describe_image**: Describe a photo in German with the Claude API (what it shows plus legible text); the description is stored and shown as `description` on image messages
+- **describe_document**: Summarize a document (PDF, Word, Excel, PowerPoint, OpenDocument, text) in German with the Claude API (type, summary, key data); stored and shown as `description` on document messages
 - **get_image**: Look at a photo from a message as an image (scaled JPEG, optional `crop` in percent and `rotate`), e.g. to read type plates
 - **contact_sheet**: Numbered overview sheet of the photos in a chat (36 per sheet) with a table of `message_id`s for `get_image`
 
@@ -235,7 +236,7 @@ aus dem whisper-service oder `null`, solange es keinen gibt.
 
 Der MCP-Container muss im selben Docker-Netz wie `whisper-service` hängen.
 
-#### Fotos beschreiben (Claude-API)
+#### Fotos beschreiben und Dokumente zusammenfassen (Claude-API)
 
 Fotos (`media_type: "image"`) bekommen in `list_messages`, `get_message_context`
 und `get_last_interaction` ein Feld `description`: ein bis drei Sätze, was zu sehen
@@ -252,8 +253,21 @@ Typenschilder), oder `null`, solange es keine gibt.
   Status-Meldungen (`status@broadcast`) bleiben außen vor
   (`DESCRIBE_AUTO_SKIP_STATUS=false` schaltet das ab). Pro Foto höchstens
   `DESCRIBE_AUTO_MAX_ATTEMPTS` Versuche.
+- **Dokumente** (`media_type: "document"`) bekommen dasselbe Feld `description`:
+  eine Zeile `Art:` (Dokumentart, Aussteller, Datum), zwei bis fünf Sätze
+  Zusammenfassung und `Kerndaten:` (Beträge, Fristen, Nummern, Objekte, Produkte,
+  Kennwerte). **`describe_document(message_id, chat_jid, force=False)`** erzeugt sie
+  einzeln; mit `DESCRIBE_AUTO=true` laufen neue Dokumente automatisch mit
+  (`DESCRIBE_DOCUMENTS=false` schaltet das ab).
+  - PDF geht direkt an die API (auch Scans); längere PDFs nur mit den ersten
+    `DESCRIBE_DOC_MAX_PAGES` Seiten, das steht dann in der Zusammenfassung.
+  - Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), OpenDocument
+    (`.odt/.ods/.odp`) und Textdateien (`.txt`, `.csv`, `.html`, …) werden lokal zu
+    Text ausgelesen; davon gehen höchstens `DESCRIBE_DOC_MAX_CHARS` Zeichen an die API.
+  - Als Datei geschickte Bilder (`.jpg`, `.heic`, …) laufen wie Fotos.
+  - Nicht ausgewertet: alte Binärformate (`.doc`, `.xls`), Archive, Videos, Audio.
 - Beschreibungen liegen in `descriptions.db` neben `messages.db`.
-- Die Fotos gehen dabei an die Claude-API von Anthropic.
+- Die Fotos und Dokumente gehen dabei an die Claude-API von Anthropic.
 
 | Variable | Standard | Zweck |
 |---|---|---|
@@ -266,6 +280,10 @@ Typenschilder), oder `null`, solange es keine gibt.
 | `DESCRIBE_AUTO_MAX_AGE_HOURS` | `72` | nur Nachrichten aus diesem Zeitraum |
 | `DESCRIBE_AUTO_MAX_ATTEMPTS` | `3` | Versuche je Foto |
 | `DESCRIBE_AUTO_SKIP_STATUS` | `true` | Status-Meldungen auslassen |
+| `DESCRIBE_DOCUMENTS` | `true` | Dokumente automatisch mit auswerten |
+| `DESCRIBE_DOC_MAX_PAGES` | `30` | PDF-Seiten, die an die API gehen |
+| `DESCRIBE_DOC_MAX_MB` | `40` | größte Datei, die ausgewertet wird |
+| `DESCRIBE_DOC_MAX_CHARS` | `100000` | Zeichen ausgelesenen Texts, die an die API gehen |
 
 #### Medien-Download (Bridge)
 

@@ -75,8 +75,9 @@ def message_to_dict(msg: "Message") -> Dict[str, Any]:
         # Sprachnachricht: Transkript anhängen, sobald es vorliegt (transcribe_audio
         # oder automatische Transkription). None = noch keins.
         d["transcript"] = transcribe.transcript_text(msg.id, msg.chat_jid)
-    elif msg.media_type == "image":
-        # Foto: Beschreibung (Claude) anhängen, sobald sie vorliegt. None = noch keine.
+    elif msg.media_type in ("image", "document"):
+        # Foto oder Dokument: Beschreibung bzw. Zusammenfassung (Claude) anhängen, sobald sie
+        # vorliegt. None = noch keine (oder Dateiformat wird nicht ausgewertet).
         d["description"] = describe.description_text(msg.id, msg.chat_jid)
     return d
 

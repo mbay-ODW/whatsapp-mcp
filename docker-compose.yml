@@ -50,7 +50,7 @@ services:
       - WHISPER_AUTO_MAX_AGE_HOURS=${WHISPER_AUTO_MAX_AGE_HOURS:-72}
       # Fotos mit der Claude-API beschreiben (Feld "description", Tool describe_image).
       # Key besser als Secret: ANTHROPIC_API_KEY_FILE=/run/secrets/…
-      # DESCRIBE_AUTO=true beschreibt neue Fotos im Hintergrund (ohne Status-Meldungen).
+      # DESCRIBE_AUTO=true beschreibt neue Fotos und fasst Dokumente zusammen (ohne Status-Meldungen).
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - DESCRIBE_MODEL=${DESCRIBE_MODEL:-claude-opus-5-5}
       - DESCRIBE_AUTO=${DESCRIBE_AUTO:-false}

@@ -12,7 +12,8 @@ RUN uv pip install --system \
     "starlette>=0.46.0" \
     "pillow>=11" \
     "pillow-heif>=0.21" \
-    "anthropic>=2.20"
+    "anthropic>=2.20" \
+    "pypdf>=5"
 COPY whatsapp-mcp-server/ .
 
 ENV MCP_TRANSPORT=sse
