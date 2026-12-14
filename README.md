@@ -285,6 +285,46 @@ Typenschilder), oder `null`, solange es keine gibt.
 | `DESCRIBE_DOC_MAX_MB` | `40` | größte Datei, die ausgewertet wird |
 | `DESCRIBE_DOC_MAX_CHARS` | `100000` | Zeichen ausgelesenen Texts, die an die API gehen |
 
+#### Kopplung per Telefonnummer (Bridge)
+
+Statt den QR-Code aus dem Log abzufotografieren, kann die Bridge einen
+8-stelligen Kopplungscode anfordern (whatsmeow `PairPhone`). Dafür
+`WHATSAPP_PAIR_PHONE` setzen, internationale Nummer ohne `+` oder `00`,
+z. B. `WHATSAPP_PAIR_PHONE=491512345678` (Leerzeichen, `+` und Bindestriche
+werden entfernt). Die Variable wirkt nur, solange im Volume noch kein Gerät
+gekoppelt ist; bei einem gekoppelten Gerät verbindet sich die Bridge wie bisher.
+
+1. Variable setzen und die Bridge neu starten (bei einer abgemeldeten Sitzung
+   vorher `whatsapp.db` im Store sichern und entfernen).
+2. Code holen, entweder aus dem Log (`docker logs whatsapp-bridge`, Block
+   `WHATSAPP PAIRING CODE: ABCD-1234`) oder über den Endpunkt:
+   `docker exec whatsapp-bridge wget -qO- 'http://localhost:8080/api/pairing?format=text'`
+3. In der WhatsApp-(Business-)App auf dem Handy mit dieser Nummer:
+   Android ⋮ → **Verknüpfte Geräte**, iPhone **Einstellungen** →
+   **Verknüpfte Geräte** → **Gerät verknüpfen** → unten **Stattdessen mit Telefonnummer verknüpfen** →
+   Code eingeben. Meist kommt zusätzlich eine Benachrichtigung
+   „Code eingeben“, die direkt zu diesem Feld führt.
+
+Der Code gilt, solange die Bridge auf die Kopplung wartet (etwa 2 bis 3 Minuten).
+Danach beendet sie sich mit „Timeout waiting for pairing“, Docker startet sie
+neu (`restart: unless-stopped`) und sie fordert einen neuen Code an. Schlägt die
+Anforderung fehl (z. B. falsche Nummer), zeigt die Bridge wie bisher den QR-Code.
+
+`GET /api/pairing` (Port 8080, kein Traefik-Router, nur im Docker-Netz) liefert JSON:
+
+| Feld | Bedeutung |
+|------|-----------|
+| `status` | `starting`, `waiting`, `paired`, `timeout`, `error`, `logged_out` |
+| `method` | `phone` oder `qr` |
+| `pair_code` | Kopplungscode `XXXX-XXXX` (nur bei `phone`) |
+| `qr` | aktueller QR-Inhalt als Rohtext, z. B. für `qrencode -t ansiutf8` |
+| `qr_expires_at` | wann der QR-Inhalt wechselt |
+| `error` | letzter Fehler |
+
+Mit `?format=text` kommt nur der Code (ohne Telefonnummer: der QR-Rohtext) als
+Klartext. Der REST-Server startet dafür schon vor der Anmeldung; `/api/send`
+und `/api/download` antworten bis zur Kopplung mit Fehlern.
+
 #### Medien-Download (Bridge)
 
 Die Bridge speichert zu jedem Medium den `direct_path`, den WhatsApp mitschickt,
@@ -311,7 +351,7 @@ Tests: `cd whatsapp-mcp-server && uv run --group dev pytest -q`, Bridge: `cd wha
 
 ### Authentication Issues
 
-- **QR Code Not Displaying**: If the QR code doesn't appear, try restarting the authentication script. If issues persist, check if your terminal supports displaying QR codes.
+- **QR Code Not Displaying**: If the QR code doesn't appear, try restarting the authentication script. If issues persist, check if your terminal supports displaying QR codes, read the raw QR string from `GET /api/pairing`, or pair by phone number with `WHATSAPP_PAIR_PHONE` (see „Kopplung per Telefonnummer“).
 - **WhatsApp Already Logged In**: If your session is already active, the Go bridge will automatically reconnect without showing a QR code.
 - **Device Limit Reached**: WhatsApp limits the number of linked devices. If you reach this limit, you'll need to remove an existing device from WhatsApp on your phone (Settings > Linked Devices).
 - **No Messages Loading**: After initial authentication, it can take several minutes for your message history to load, especially if you have many chats.

@@ -2,7 +2,7 @@ FROM golang:1.26-alpine AS builder
 RUN apk add --no-cache gcc musl-dev
 WORKDIR /app
 COPY whatsapp-bridge/ .
-RUN CGO_ENABLED=1 go build -o whatsapp-bridge main.go
+RUN CGO_ENABLED=1 go build -o whatsapp-bridge .
 
 FROM alpine:latest
 RUN apk add --no-cache ca-certificates

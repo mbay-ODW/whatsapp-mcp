@@ -19,7 +19,6 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
-	"github.com/mdp/qrterminal"
 
 	"bytes"
 
@@ -761,6 +760,10 @@ func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, port 
 		})
 	})
 
+	// Pairing state: current pairing code (WHATSAPP_PAIR_PHONE) or raw QR text.
+	// Only reachable inside the Docker network (no Traefik route).
+	http.HandleFunc("/api/pairing", handlePairing)
+
 	// Handler for downloading media
 	http.HandleFunc("/api/download", func(w http.ResponseWriter, r *http.Request) {
 		// Only allow POST requests
@@ -887,50 +890,30 @@ func main() {
 			logger.Infof("Connected to WhatsApp")
 
 		case *events.LoggedOut:
-			logger.Warnf("Device logged out, please scan QR code to log in again")
+			pairing.set(func(s *PairingState) { s.Status = "logged_out" })
+			logger.Warnf("Device logged out, please restart the bridge and pair again (QR code or WHATSAPP_PAIR_PHONE)")
 		}
 	})
 
-	// Create channel to track connection success
-	connected := make(chan bool, 1)
+	// The REST server starts before pairing so that GET /api/pairing can
+	// hand out the current pairing code or QR text. Send and download
+	// requests fail until the client is logged in.
+	startRESTServer(client, messageStore, 8080)
 
 	// Connect to WhatsApp
 	if client.Store.ID == nil {
 		// No ID stored, this is a new client, need to pair with phone
-		qrChan, _ := client.GetQRChannel(context.Background())
-		err = client.Connect()
-		if err != nil {
-			logger.Errorf("Failed to connect: %v", err)
-			return
-		}
-
-		// Print QR code for pairing with phone
-		for evt := range qrChan {
-			if evt.Event == "code" {
-				fmt.Println("\nScan this QR code with your WhatsApp app:")
-				qrterminal.GenerateHalfBlock(evt.Code, qrterminal.L, os.Stdout)
-			} else if evt.Event == "success" {
-				connected <- true
-				break
-			}
-		}
-
-		// Wait for connection
-		select {
-		case <-connected:
-			fmt.Println("\nSuccessfully connected and authenticated!")
-		case <-time.After(3 * time.Minute):
-			logger.Errorf("Timeout waiting for QR code scan")
+		if !pairNewDevice(client, logger) {
 			return
 		}
 	} else {
 		// Already logged in, just connect
+		pairing.set(func(s *PairingState) { s.Status = "paired" })
 		err = client.Connect()
 		if err != nil {
 			logger.Errorf("Failed to connect: %v", err)
 			return
 		}
-		connected <- true
 	}
 
 	// Wait a moment for connection to stabilize
@@ -942,9 +925,6 @@ func main() {
 	}
 
 	fmt.Println("\n✓ Connected to WhatsApp! Type 'help' for commands.")
-
-	// Start REST API server
-	startRESTServer(client, messageStore, 8080)
 
 	// Create a channel to keep the main goroutine alive
 	exitChan := make(chan os.Signal, 1)
