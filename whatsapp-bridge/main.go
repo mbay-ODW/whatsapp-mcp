@@ -25,6 +25,7 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	waProto "go.mau.fi/whatsmeow/binary/proto"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -856,6 +857,17 @@ func main() {
 			return
 		}
 	}
+
+	// Use the current WhatsApp Web version so the server does not reject the
+	// bridge as outdated (405). Falls back to the version built into whatsmeow.
+	verCtx, verCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	if v, verr := whatsmeow.GetLatestVersion(verCtx, nil); verr == nil {
+		store.SetWAVersion(*v)
+		logger.Infof("Using WhatsApp Web version %s", v.String())
+	} else {
+		logger.Warnf("Could not fetch current WhatsApp Web version, using built-in %s: %v", store.GetWAVersion().String(), verr)
+	}
+	verCancel()
 
 	// Create client instance
 	client := whatsmeow.NewClient(deviceStore, logger)
