@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"math/rand"
 	"net/http"
@@ -587,6 +589,54 @@ func (d *MediaDownloader) GetMediaType() whatsmeow.MediaType {
 	return d.MediaType
 }
 
+// safePathPart reduces a value chosen by the sender (file name, message ID) to
+// a single path element, so it cannot point outside the chat directory.
+func safePathPart(name string) string {
+	name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
+	if name == "." || name == ".." || name == "/" {
+		return "media"
+	}
+	return name
+}
+
+// mediaPath returns where the media of a message is stored. Each message has its
+// own directory: file names are not unique within a chat, neither the generated
+// ones (one per second) nor those of documents.
+func mediaPath(chatDir, messageID, filename string) string {
+	return filepath.Join(chatDir, safePathPart(messageID), safePathPart(filename))
+}
+
+// findCachedMedia returns the local file of a message if its content matches the
+// checksum WhatsApp sent along, otherwise "". Files from before the per-message
+// directories are still used, as WhatsApp drops old media after a while.
+func findCachedMedia(chatDir, messageID, filename string, fileSHA256 []byte) string {
+	if len(fileSHA256) == 0 {
+		return ""
+	}
+	for _, path := range []string{
+		mediaPath(chatDir, messageID, filename),
+		filepath.Join(chatDir, safePathPart(filename)),
+	} {
+		if sum, err := sha256File(path); err == nil && bytes.Equal(sum, fileSHA256) {
+			return path
+		}
+	}
+	return ""
+}
+
+func sha256File(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return nil, err
+	}
+	return h.Sum(nil), nil
+}
+
 // Function to download media from a message
 func downloadMedia(client *whatsmeow.Client, messageStore *MessageStore, messageID, chatJID string) (bool, string, string, string, error) {
 	// Query the database for the message
@@ -595,9 +645,7 @@ func downloadMedia(client *whatsmeow.Client, messageStore *MessageStore, message
 	var fileLength uint64
 	var err error
 
-	// First, check if we already have this file
 	chatDir := fmt.Sprintf("store/%s", strings.ReplaceAll(chatJID, ":", "_"))
-	localPath := ""
 
 	// Get media info from the database
 	mediaType, filename, url, directPath, mediaKey, fileSHA256, fileEncSHA256, fileLength, err = messageStore.GetMediaInfo(messageID, chatJID)
@@ -619,24 +667,19 @@ func downloadMedia(client *whatsmeow.Client, messageStore *MessageStore, message
 		return false, "", "", "", fmt.Errorf("not a media message")
 	}
 
-	// Create directory for the chat if it doesn't exist
-	if err := os.MkdirAll(chatDir, 0755); err != nil {
-		return false, "", "", "", fmt.Errorf("failed to create chat directory: %v", err)
-	}
-
-	// Generate a local path for the file
-	localPath = fmt.Sprintf("%s/%s", chatDir, filename)
-
-	// Get absolute path
+	localPath := mediaPath(chatDir, messageID, filename)
 	absPath, err := filepath.Abs(localPath)
 	if err != nil {
 		return false, "", "", "", fmt.Errorf("failed to get absolute path: %v", err)
 	}
 
-	// Check if file already exists
-	if _, err := os.Stat(localPath); err == nil {
-		// File exists, return it
-		return true, mediaType, filename, absPath, nil
+	// Reuse a file we already have, but only if it is the one this message refers to
+	if cached := findCachedMedia(chatDir, messageID, filename, fileSHA256); cached != "" {
+		cachedPath, err := filepath.Abs(cached)
+		if err != nil {
+			return false, "", "", "", fmt.Errorf("failed to get absolute path: %v", err)
+		}
+		return true, mediaType, filename, cachedPath, nil
 	}
 
 	// Messages stored before the direct_path column existed only have the URL.
@@ -684,6 +727,9 @@ func downloadMedia(client *whatsmeow.Client, messageStore *MessageStore, message
 	}
 
 	// Save the downloaded media to file
+	if err := os.MkdirAll(filepath.Dir(localPath), 0755); err != nil {
+		return false, "", "", "", fmt.Errorf("failed to create media directory: %v", err)
+	}
 	if err := os.WriteFile(localPath, mediaData, 0644); err != nil {
 		return false, "", "", "", fmt.Errorf("failed to save media file: %v", err)
 	}

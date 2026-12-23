@@ -117,6 +117,7 @@ This application consists of two main components:
 ### Data Storage
 
 - All message history is stored in a SQLite database within the `whatsapp-bridge/store/` directory
+- Downloaded media is stored per message in `whatsapp-bridge/store/<chat>/<message id>/<file name>` and reused only if its SHA-256 matches the message
 - The database maintains tables for chats and messages
 - Messages are indexed for efficient searching and retrieval
 
