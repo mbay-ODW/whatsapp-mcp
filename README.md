@@ -106,6 +106,14 @@ Without this setup, you'll likely run into errors like:
 
 > `Binary was compiled with 'CGO_ENABLED=0', go-sqlite3 requires cgo to work.`
 
+## Authentifizierung (HTTP-Transport)
+
+Zugang gibt es mit dem statischen Bearer-Token (`MCP_API_KEY`) oder mit einem OIDC-Token, das per
+Introspection geprüft wird. Ein OIDC-Token gilt nur, wenn die Introspection es als aktiv meldet **und** es
+für den eigenen Client (`OIDC_CLIENT_ID`) ausgestellt wurde. Tokens anderer Clients desselben Ausstellers
+werden mit 401 abgelehnt, ebenso Refresh-Tokens. Mit `OIDC_ALLOWED_CLIENT_IDS` (kommagetrennt) lässt sich
+eine eigene Liste angenommener Clients setzen; sie ersetzt den Standard.
+
 ## Architecture Overview
 
 This application consists of two main components:
