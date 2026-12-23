@@ -26,6 +26,11 @@ from concurrent.futures import ThreadPoolExecutor
 from mcp.server.mcpserver.utilities.types import Image
 import bilder
 import describe
+from oidc_guard import (
+    allowed_client_ids,
+    check_introspection,
+    looks_like_non_access_token,
+)
 import relay
 import transcribe
 
@@ -600,6 +605,12 @@ def _run_sse() -> None:
     oidc_client_secret = os.getenv("OIDC_CLIENT_SECRET", "")
     oauth_issuer = os.getenv("OAUTH_ISSUER", "")
     mcp_server_url = os.getenv("MCP_SERVER_URL", "")
+    # Tokens are only accepted when they were issued to one of these clients.
+    # Default: this server's own client. Without this check every active token
+    # of the issuer, whichever client it belongs to, would be let in.
+    oidc_allowed_clients = allowed_client_ids(
+        oidc_client_id, os.getenv("OIDC_ALLOWED_CLIENT_IDS", "")
+    )
 
     auth_configured = bool(mcp_api_key) or all(
         (oidc_introspection_url, oidc_client_id, oidc_client_secret)
@@ -625,7 +636,9 @@ def _run_sse() -> None:
     def _auth_preview(auth: str) -> str:
         if not auth:
             return "(none)"
-        return auth[:20] + ("…" if len(auth) > 20 else "")
+        # Never log any part of the credential itself.
+        scheme = "Bearer" if auth.startswith("Bearer ") else "other"
+        return f"{scheme} ({len(auth)} chars)"
 
     # Auth result: (ok, reason). reason ∈ {None, "no_header", "invalid_token"}.
     # Used by _unauthorized() to build the right WWW-Authenticate hint so
@@ -658,6 +671,9 @@ def _run_sse() -> None:
             return False, "invalid_token"
 
         jwt_token = auth[7:]
+        if looks_like_non_access_token(jwt_token):
+            log.warning("[auth] %s – DENY: not an access token", tag)
+            return False, "invalid_token"
         log.debug(
             "[auth] %s – introspecting token (len=%d) against %s",
             tag,
@@ -669,7 +685,7 @@ def _run_sse() -> None:
             async with _httpx.AsyncClient(timeout=5.0) as http:
                 resp = await http.post(
                     oidc_introspection_url,
-                    data={"token": jwt_token},
+                    data={"token": jwt_token, "token_type_hint": "access_token"},
                     auth=(oidc_client_id, oidc_client_secret),
                 )
                 elapsed_ms = int((time.monotonic() - started) * 1000)
@@ -689,8 +705,8 @@ def _run_sse() -> None:
                     )
                     return False, "invalid_token"
                 data = resp.json()
-                active = bool(data.get("active"))
-                if active:
+                ok, why = check_introspection(data, oidc_allowed_clients)
+                if ok:
                     log.info(
                         "[auth] %s – OK: OIDC token active sub=%s scope=%s",
                         tag,
@@ -698,7 +714,7 @@ def _run_sse() -> None:
                         data.get("scope", "?"),
                     )
                     return True, None
-                log.warning("[auth] %s – DENY: OIDC token not active", tag)
+                log.warning("[auth] %s – DENY: %s", tag, why)
                 return False, "invalid_token"
         except Exception as e:
             elapsed_ms = int((time.monotonic() - started) * 1000)
