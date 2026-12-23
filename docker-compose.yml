@@ -3,6 +3,12 @@ services:
     image: ghcr.io/mbay-odw/whatsapp-mcp-bridge:latest
     container_name: whatsapp-bridge
     restart: unless-stopped
+    environment:
+      # Kopplung per Telefonnummer statt QR-Code: internationale Nummer ohne +
+      # (z. B. 491512345678). Die Bridge schreibt dann einen 8-stelligen Code
+      # ins Log und unter GET /api/pairing (nur im Docker-Netz). Leer = QR-Code.
+      # Wirkt nur, solange das Gerät noch nicht gekoppelt ist.
+      - WHATSAPP_PAIR_PHONE=${WHATSAPP_PAIR_PHONE:-}
     volumes:
       - whatsapp-store:/app/store
     expose:
