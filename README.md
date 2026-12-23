@@ -114,6 +114,15 @@ für den eigenen Client (`OIDC_CLIENT_ID`) ausgestellt wurde. Tokens anderer Cli
 werden mit 401 abgelehnt, ebenso Refresh-Tokens. Mit `OIDC_ALLOWED_CLIENT_IDS` (kommagetrennt) lässt sich
 eine eigene Liste angenommener Clients setzen; sie ersetzt den Standard.
 
+### Senden auslagern (optional)
+
+Nachrichten kommen von Fremden und werden von einem Sprachmodell gelesen; der lesende Connector sollte deshalb nicht
+senden können. Mit `WHATSAPP_SEND_TOOLS=false` verschwinden `send_message`, `send_file` und `send_audio_message`.
+Gesendet wird dann nur über `POST /internal/outbound`, das es nur mit `WHATSAPP_INTERNAL_TOKEN` (mind. 32 Zeichen)
+gibt. Der Aufruf nennt mit `approved: []` zuerst den aufgelösten Empfänger und ob ihm schon selbst geschrieben wurde
+(`known`, automatische Antworten zählen nicht); gesendet wird erst, wenn genau diese Adresse in `approved` steht.
+Anfragen über einen Reverse Proxy werden abgelehnt.
+
 ## Architecture Overview
 
 This application consists of two main components:
