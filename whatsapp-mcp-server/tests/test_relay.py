@@ -25,6 +25,8 @@ class FakeRelay(BaseHTTPRequestHandler):
 
     def do_POST(self):
         teile = urlsplit(self.path)
+        # Erst lesen, dann antworten: sonst bricht die Verbindung gelegentlich ab (RST).
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if teile.path != "/intern/ablegen":
             self.send_response(404)
             self.end_headers()
@@ -33,8 +35,6 @@ class FakeRelay(BaseHTTPRequestHandler):
             self.send_response(401)
             self.end_headers()
             return
-        laenge = int(self.headers.get("Content-Length", "0"))
-        body = self.rfile.read(laenge)
         q = parse_qs(teile.query)
         if q["filename"][0].endswith(".exe"):
             self.send_response(415)

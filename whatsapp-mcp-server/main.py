@@ -31,6 +31,7 @@ from oidc_guard import (
     check_introspection,
     looks_like_non_access_token,
 )
+import outbound
 import relay
 import transcribe
 
@@ -40,6 +41,8 @@ class KlartextServer(MCPServer):
     Die Tools hier melden ihre Fehler so ans Modell, daher bleibt der Text wie in mcp 1.x erhalten."""
 
     async def call_tool(self, name, arguments, context=None):  # type: ignore[no-untyped-def]
+        if name in outbound.SEND_TOOLS and not outbound.send_tools_enabled():
+            raise ToolError(f"{name} ist hier abgeschaltet – gesendet wird über den Connector Versand.")
         try:
             return await super().call_tool(name, arguments, context)
         except UnexpectedToolError as exc:
@@ -48,6 +51,12 @@ class KlartextServer(MCPServer):
 
 
 mcp = KlartextServer("whatsapp")
+
+
+def _send_tool(fn):
+    """Register a tool that sends, unless a separate service does the sending."""
+    return mcp.tool()(fn) if outbound.send_tools_enabled() else fn
+
 
 @mcp.tool()
 def search_contacts(query: str) -> List[Dict[str, Any]]:
@@ -195,7 +204,7 @@ def get_message_context(
     context = whatsapp_get_message_context(message_id, before, after)
     return context
 
-@mcp.tool()
+@_send_tool
 def send_message(
     recipient: str,
     message: str
@@ -224,7 +233,7 @@ def send_message(
         "message": status_message
     }
 
-@mcp.tool()
+@_send_tool
 def send_file(
     recipient: str,
     media_path: Optional[str] = None,
@@ -261,7 +270,7 @@ def send_file(
         "message": status_message
     }
 
-@mcp.tool()
+@_send_tool
 def send_audio_message(recipient: str, media_path: str) -> Dict[str, Any]:
     """Send any audio file as a WhatsApp audio message to the specified recipient. For group messages use the JID. If it errors due to ffmpeg not being installed, use send_file instead.
     
@@ -568,6 +577,7 @@ def _run_sse() -> None:
 
     import httpx as _httpx
     import uvicorn
+    from anyio import to_thread
     from mcp.server.sse import SseServerTransport
     from starlette.applications import Starlette
     from starlette.middleware.base import BaseHTTPMiddleware
@@ -929,6 +939,26 @@ def _run_sse() -> None:
             "scopes_supported": ["openid", "profile", "email"],
         })
 
+    # Send access for a separate sending service (own token, never through a proxy).
+    internal_token = outbound.internal_token()
+
+    async def handle_internal_outbound(request: Request):
+        if not outbound.request_allowed(request.headers, internal_token):
+            log.warning("[/internal] denied")
+            return JSONResponse({"error": "unauthorized"}, 401)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return JSONResponse({"error": "expected a JSON object"}, 400)
+        try:
+            return JSONResponse(await to_thread.run_sync(outbound.outbound, body))
+        except outbound.OutboundError as e:
+            return JSONResponse({"error": str(e)}, 422)
+        except outbound.OutboundUnclear as e:
+            return JSONResponse({"error": str(e), "unclear": True}, 502)
+
     app = Starlette(
         routes=[
             # Public OAuth discovery – no auth required.
@@ -940,6 +970,11 @@ def _run_sse() -> None:
             # Classic SSE transport – fallback for Claude Desktop / older clients.
             Route("/sse", endpoint=handle_sse, methods=["GET"]),
             Mount("/messages/", app=handle_messages),
+            *(
+                [Route("/internal/outbound", endpoint=handle_internal_outbound, methods=["POST"])]
+                if internal_token
+                else []
+            ),
         ],
         middleware=[Middleware(RequestLogMiddleware)],
         lifespan=lifespan,
