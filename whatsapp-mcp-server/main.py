@@ -612,10 +612,15 @@ def _run_sse() -> None:
         oidc_client_id or "NOT SET",
         f"set({len(oidc_client_secret)} chars)" if oidc_client_secret else "NOT SET",
     )
+    # Fail closed: without any credentials configured the server must not start.
+    # ALLOW_NO_AUTH=true is only for local development.
     if not auth_configured:
-        log.warning(
-            "[auth] NEITHER static MCP_API_KEY NOR a complete OIDC triple is configured – ALL requests will pass unauthenticated."
-        )
+        if os.getenv("ALLOW_NO_AUTH", "").lower() not in ("1", "true", "yes"):
+            raise SystemExit(
+                "[auth] Neither MCP_API_KEY nor a complete OIDC triple configured - "
+                "refusing to start (set ALLOW_NO_AUTH=true for local dev only)."
+            )
+        log.warning("[auth] ALLOW_NO_AUTH set - ALL requests pass unauthenticated.")
 
     def _auth_preview(auth: str) -> str:
         if not auth:
@@ -630,13 +635,13 @@ def _run_sse() -> None:
         auth = request.headers.get("Authorization", "")
         log.debug("[auth] %s – Authorization: %s", tag, _auth_preview(auth))
 
-        if not mcp_api_key:
-            log.debug("[auth] %s – no MCP_API_KEY configured, passing through", tag)
+        if not auth_configured:
+            log.debug("[auth] %s – ALLOW_NO_AUTH, passing through", tag)
             return True, None
         if not auth:
             log.warning("[auth] %s – DENY: no Authorization header", tag)
             return False, "no_header"
-        if auth == f"Bearer {mcp_api_key}":
+        if mcp_api_key and auth == f"Bearer {mcp_api_key}":
             log.info("[auth] %s – OK: static MCP_API_KEY matched", tag)
             return True, None
         if not auth.startswith("Bearer "):

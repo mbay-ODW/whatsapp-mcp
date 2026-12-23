@@ -24,7 +24,7 @@ services:
       - LOG_LEVEL=INFO
       - MCP_TRANSPORT=sse
       - PORT=8000
-      - MCP_API_KEY=${MCP_API_KEY}
+      - MCP_API_KEY=${MCP_API_KEY:?MCP_API_KEY is not set}
       - WHATSAPP_BRIDGE_URL=http://whatsapp-bridge:8080
       - WHATSAPP_DB_PATH=/app/store/messages.db
       - OIDC_INTROSPECTION_URL=${OIDC_INTROSPECTION_URL:-https://authelia.${DOMAIN}/api/oidc/introspection}
